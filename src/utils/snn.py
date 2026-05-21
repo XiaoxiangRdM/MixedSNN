@@ -106,15 +106,19 @@ class SyntheticNearestNeighbors():
 				"input matrix is not missing any values"
 			)
 		if len(missing_mask)==int(m*n): 
-			raise ValueError(
-				"input matrix must have some observed (i.e., non-missing) values"
+			# raise ValueError(
+			# 	"input matrix must have some observed (i.e., non-missing) values"
+			# )
+			warnings.simplefilter("always")
+			warnings.warn(
+				"estimate all entries in input matrix"
 			)
 
 	def _prepare_input_data(self, X, missing_mask):
 		"""
 		prepare input matrix X. return if valid else terminate 
 		"""
-		X = check_array(X, force_all_finite=False)
+		X = check_array(X, ensure_all_finite=False)
 		if (X.dtype!="f") and (X.dtype!="d"):
 			X = X.astype(float)
 		self._check_input_matrix(X, missing_mask)
@@ -146,6 +150,8 @@ class SyntheticNearestNeighbors():
 		obs_cols = np.argwhere(~np.isnan(X[missing_row, :])).flatten()
 
 		# dennis: make sure (i,j) not in (obs_rows, obs_cols)
+		obs_rows = np.setdiff1d(obs_rows, missing_row)
+		obs_cols = np.setdiff1d(obs_cols, missing_col)
 
 		# create bipartite incidence matrix 
 		B = X[obs_rows]
@@ -158,9 +164,9 @@ class SyntheticNearestNeighbors():
 		(n_rows, n_cols) = B.shape 
 		A = np.block([[np.ones((n_rows, n_rows)), B],
 		  			  [B.T, np.ones((n_cols, n_cols))]])
-		G = nx.from_numpy_matrix(A)
+		G = nx.from_numpy_array(A)
 
-		# find max clique that yields the most square (nxn) matrix
+		# find max clique that yields the most self.n_neighbors : 1 matrix
 		cliques = list(find_cliques(G))
 		d_min = 0 
 		max_clique_rows_idx = False
@@ -169,7 +175,7 @@ class SyntheticNearestNeighbors():
 			clique = np.sort(clique)
 			clique_rows_idx = clique[clique<n_rows]
 			clique_cols_idx = clique[clique>=n_rows] - n_rows
-			d = min(len(clique_rows_idx), len(clique_cols_idx))
+			d = min(len(clique_rows_idx // self.n_neighbors), len(clique_cols_idx))
 			if d>d_min: 
 				d_min = d 
 				max_clique_rows_idx = clique_rows_idx
@@ -178,6 +184,7 @@ class SyntheticNearestNeighbors():
 		# determine model learning rows & cols 
 		anchor_rows = obs_rows[max_clique_rows_idx]
 		anchor_cols = obs_cols[max_clique_cols_idx]
+		# print("anchor_rows, anchor_cols, shape: ", anchor_rows, anchor_cols, anchor_rows.shape, anchor_cols.shape)
 		return (anchor_rows, anchor_cols)
 
 	def _spectral_rank(self, s):
@@ -269,6 +276,7 @@ class SyntheticNearestNeighbors():
 		X1 = X1[:, anchor_cols]
 		X2 = X[anchor_rows, missing_col]
 
+		# print("anchor_rows, anchor_cols, shape: ", anchor_rows, anchor_cols, anchor_rows.shape, anchor_cols.shape)
 		# add covariates
 		if covariates is not None: 
 			y1_covariates = np.hstack([y1, covariates[missing_row]])
@@ -287,6 +295,9 @@ class SyntheticNearestNeighbors():
 		train_error = self._train_error(X1.T, y1, beta)
 		subspace_inclusion_stat = self._subspace_inclusion(v_rank, X2) 
 		feasible = self._isfeasible(train_error, subspace_inclusion_stat)
+		# addtional requirement: the size of anchor matrix cannot be (1,1)
+		if len(anchor_rows)==1 and len(anchor_cols)==1: 
+			feasible = False
 
 		# assign weight of k-th synthetic neighbor
 		if self.weights=='uniform':
@@ -331,6 +342,9 @@ class SyntheticNearestNeighbors():
 		""" 
 		# get missing entries to impute
 		missing_set = test_set if test_set is not None else np.argwhere(np.isnan(X))
+		# print("missing set: ", missing_set)
+		# print the size of missing set
+		# print("missing set size: ", missing_set.shape[0])
 		num_missing = len(missing_set)
 
 		# check and prepare data 
@@ -359,6 +373,7 @@ class SyntheticNearestNeighbors():
 			(missing_row, missing_col) = missing_pair
 			X_imputed[missing_row, missing_col] = pred 
 			self.feasible[missing_row, missing_col] = feasible
+			print("i: ", i, "pred: ", pred, "feasible: ", feasible)
 
 		if self.verbose:
 			print("[SNN] complete")

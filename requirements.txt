@@ -1,0 +1,9 @@
+# python
+numpy
+scikit-learn
+networkx
+pandas
+cvxpy
+jupyter
+matplotlib
+# rpy2
